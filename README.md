@@ -1,0 +1,118 @@
+# Spring Boot Ticket Microservice
+
+A support-ticket microservice built with **Spring Boot 3.3.5 and Java 17** — a real, working
+REST API with layered architecture (controller → service → repository), status-transition
+rules, bean validation, filtering/pagination, and a global exception handler.
+
+Built December 2026 as a hands-on Spring Boot / Java microservices project (gap-closing
+project for the Infosys Specialist Programmer (Trainee) role, which asks for Java
+microservices with Spring Boot).
+
+## What it does
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/tickets` | Create a ticket (201). Validates title, description, reporter email. |
+| `GET /api/tickets` | List tickets, newest first. Optional filters `?status=&priority=&category=`, pagination `?page=&size=`. |
+| `GET /api/tickets/{id}` | One ticket (404 if missing). |
+| `PUT /api/tickets/{id}` | Full update of editable fields (title, description, email, priority, category). Status is never set here. |
+| `PATCH /api/tickets/{id}/status` | Status transition, rules enforced (400 on an illegal move). |
+| `DELETE /api/tickets/{id}` | Delete (204). |
+| `GET /api/tickets/stats` | Counts by status + total. |
+
+### Status-transition rules
+
+```
+OPEN        -> IN_PROGRESS, CLOSED
+IN_PROGRESS -> RESOLVED, OPEN (reopen)
+RESOLVED    -> CLOSED, IN_PROGRESS (reopen)
+CLOSED      -> terminal, no outgoing transitions
+```
+
+Moving to the ticket's current status is a no-op and is allowed. Every illegal move
+returns `400` with `{"error": "Bad Request", "message": "Invalid status transition: ..."}`
+and leaves the ticket unchanged.
+
+### Stack
+
+- Spring Boot 3.3.5, Java 17, Maven
+- Spring Web (REST), Spring Data JPA, Bean Validation
+- H2 in-memory database by default (swap `spring.datasource.url` for PostgreSQL/MySQL)
+- JUnit 5 + MockMvc for tests
+
+## Run it
+
+```bash
+mvn spring-boot:run
+# or: mvn package && java -jar target/spring-boot-ticket-microservice-1.0.0.jar
+```
+
+The API listens on `http://localhost:8080`. The H2 console is at
+`http://localhost:8080/h2-console` (JDBC URL `jdbc:h2:mem:ticketsdb`, user `sa`, no password).
+
+## Try it
+
+```bash
+# Create a ticket
+curl -X POST localhost:8080/api/tickets \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Login page returns 500","description":"Users see a 500 after submitting the login form.","reporterEmail":"user@example.com","priority":"HIGH","category":"billing"}'
+
+# List open high-priority tickets
+curl 'localhost:8080/api/tickets?status=OPEN&priority=HIGH'
+
+# Move it to IN_PROGRESS
+curl -X PATCH localhost:8080/api/tickets/1/status \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"IN_PROGRESS"}'
+
+# Illegal move (OPEN -> RESOLVED is rejected with 400) — try on a fresh ticket
+curl -X PATCH localhost:8080/api/tickets/2/status \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"RESOLVED"}'
+
+# Stats
+curl localhost:8080/api/tickets/stats
+```
+
+## Tests
+
+```bash
+mvn test
+```
+
+**27 tests, all passing** (verified 5 Dec 2026):
+
+- `TicketControllerIntegrationTest` — 18 MockMvc tests against the real Spring context
+  and H2: create (201 + defaults), validation errors (blank title, bad email, missing
+  description → 400 with field errors), get / 404, list filters, pagination, update,
+  full lifecycle `OPEN → IN_PROGRESS → RESOLVED → CLOSED`, illegal transitions
+  (`OPEN → RESOLVED`, reopening a `CLOSED` ticket → 400, state unchanged), unknown
+  status value → 400, delete (204 then 404), stats.
+- `TicketServiceTest` — 9 service-level tests of the transition rules against the real
+  JPA repository: reopen paths, same-status no-op, illegal moves, not-found, stats,
+  delete.
+
+## Docker
+
+A multi-stage `Dockerfile` is included (builds the jar with Maven, runs it on
+Eclipse Temurin 17 JRE):
+
+```bash
+docker build -t ticket-microservice .
+docker run -p 8080:8080 ticket-microservice
+```
+
+## Honest limits
+
+- **Local only.** There is no deployed demo and no cloud hosting; the service runs on
+  `localhost` against an in-memory H2 database, so data does not survive a restart.
+- **No authentication/authorization.** Any client can call any endpoint; the H2 console
+  is enabled for development only. Do not expose this as-is.
+- **No Docker or Cloud Foundry verification.** The Dockerfile is standard multi-stage
+  but its image build was **not** verified in this environment (Docker is not
+  installed here); the equivalent steps — `mvn package` and running the jar — were
+  verified. No Cloud Foundry deployment exists.
+- **Single service.** This is one well-built service with proper layering, not a
+  multi-service system; there is no service discovery, config server, or
+  distributed tracing.
