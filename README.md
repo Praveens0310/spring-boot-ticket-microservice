@@ -37,10 +37,47 @@ and leaves the ticket unchanged.
 
 - Spring Boot 3.3.5, Java 17, Maven
 - Spring Web (REST), Spring Data JPA, Bean Validation
-- H2 in-memory database by default (swap `spring.datasource.url` for PostgreSQL/MySQL)
-- JUnit 5 + MockMvc for tests
+- **MySQL 8 (primary)** via Hibernate — `mysql-connector-j`, explicit
+  `MySQLDialect`, `spring.jpa.properties.hibernate.*` settings, explicit
+  `@EntityScan` / `@EnableJpaRepositories` wiring (`JpaConfig`), and a
+  `MySQL`-profile data seeder (`MySqlDataSeeder`) that logs the Hibernate
+  `SessionFactory` and dialect at startup. See "Run it (MySQL)" below.
+- H2 in-memory database as a fallback (default profile, used by the test suite)
 
-## Run it
+## Run it (MySQL — primary, verified)
+
+```bash
+# 1. Install MySQL 8 and create the database + local-dev user:
+mysql -u root -e "CREATE DATABASE IF NOT EXISTS ticketsdb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE USER IF NOT EXISTS 'tickets'@'localhost' IDENTIFIED BY 'tickets_dev'; GRANT ALL PRIVILEGES ON ticketsdb.* TO 'tickets'@'localhost'; FLUSH PRIVILEGES;"
+
+# 2. Run with the mysql profile:
+mvn spring-boot:run -Dspring-boot.run.profiles=mysql
+# or: mvn package && java -jar target/spring-boot-ticket-microservice-1.0.0.jar --spring.profiles.active=mysql
+```
+
+Credentials come from the environment with local-dev-only defaults
+(`MYSQL_URL`, `MYSQL_USER`, `MYSQL_PASSWORD`; defaults `tickets` /
+`tickets_dev` on `localhost:3306/ticketsdb`). These are **local-dev-only
+values, never production secrets** — override them via env vars in any real
+environment. On first start against an empty table the service seeds 5 sample
+tickets (see `MySqlDataSeeder`).
+
+**Sandbox note:** in this environment the JVM must run with
+`-Djava.net.preferIPv4Stack=true` or MySQL Connector/J fails during the
+handshake (`Packet for query is too large`) — the sandbox resolves
+`localhost` to `::1` and the connection hits a non-MySQL listener. The JDBC
+URL therefore uses `127.0.0.1` instead of `localhost`. On a normal machine
+both work and the flag is unnecessary.
+
+Verified 11 Dec 2026 against a real local MySQL 8.0.46 server: the service
+started on the `mysql` profile, the seeder logged
+`JPA provider: Hibernate SessionFactory [...], dialect [org.hibernate.dialect.MySQLDialect]`,
+seeded 5 tickets, `GET /api/tickets/stats` returned
+`{"IN_PROGRESS":0,"TOTAL":5,"CLOSED":0,"RESOLVED":0,"OPEN":5}`, and a
+`POST /api/tickets` round-trip (id 6) was confirmed in MySQL itself
+(`SELECT COUNT(*) FROM ticketsdb.tickets` → 6 rows).
+
+## Run it (H2 fallback)
 
 ```bash
 mvn spring-boot:run
@@ -106,7 +143,8 @@ docker run -p 8080:8080 ticket-microservice
 ## Honest limits
 
 - **Local only.** There is no deployed demo and no cloud hosting; the service runs on
-  `localhost` against an in-memory H2 database, so data does not survive a restart.
+  `localhost` against a local MySQL database (or the in-memory H2 database on
+  the default profile, where data does not survive a restart).
 - **No authentication/authorization.** Any client can call any endpoint; the H2 console
   is enabled for development only. Do not expose this as-is.
 - **No Docker or Cloud Foundry verification.** The Dockerfile is standard multi-stage
